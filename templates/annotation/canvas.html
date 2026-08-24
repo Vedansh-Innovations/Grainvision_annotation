@@ -88,7 +88,7 @@
       <a class="btn btn-primary mt" style="width:100%;text-align:center" href="{% url 'annotation:pre_submit' pk=submission.id %}">Review &amp; submit →</a>
     </div>
     <div class="card"><div class="card-title">Selected</div><div class="small" id="selInfo">Nothing selected.</div></div>
-    <div class="card small muted desk-shortcuts"><strong>Shortcuts:</strong> V select · G label · D redraw · P/R/O/T shapes · H pan · 1–{{ labels|length }} class · Del delete · Esc cancel · click-drag empty = box multi-select (max 10)</div>
+    <div class="card small muted desk-shortcuts"><strong>Shortcuts:</strong> V select · G label · D redraw · P/R/O/T shapes · H pan · 1–{{ labels|length }} class · Del delete · Esc cancel · click-drag empty = box multi-select</div>
   </div>
 </div>
 
@@ -105,7 +105,7 @@
   let particles=JSON.parse(document.getElementById('particles-data').textContent);
   const labels=JSON.parse(document.getElementById('labels-data').textContent);
   const colorOf={}; labels.forEach(l=>colorOf[l.value]=l.color); colorOf['unlabeled']='#95A5A6';
-  const NS='http://www.w3.org/2000/svg', MAXSEL=10;
+  const NS='http://www.w3.org/2000/svg';
   const svg=document.getElementById('svg'), stage=document.getElementById('stage');
   let view={x:0,y:0,scale:1}, tool='select', activeLabel=(labels[0]&&labels[0].value)||'good';
   let sel=new Set(), draft=null, dragVert=null, box=null;
@@ -182,21 +182,37 @@
   function setActive(v){activeLabel=v;
     document.querySelectorAll('.clsrow').forEach(r=>r.classList.toggle('active',r.dataset.val===v));
     document.querySelectorAll('.classbar .chip').forEach(r=>r.classList.toggle('active',r.dataset.val===v));
-    if(sel.size){[...sel].forEach(id=>labelParticle(id,v));}   // assign to all selected (multi)
+    if(sel.size){labelMany([...sel],v);}   // assign to all selected (throttled batches)
   }
   function selectTool(t){tool=t;document.querySelectorAll('.tbtn[data-tool]').forEach(b=>b.classList.toggle('active',b.dataset.tool===t));
     stage.style.cursor=t==='pan'?'grab':(t==='select'||t==='grain'||t==='redraw'?'pointer':'crosshair');
-    const H={polygon:'Tap points · ✔/Enter/double-tap to finish',rect:'Drag a box',ellipse:'Drag an ellipse',point:'Tap a speck',grain:'Tap a grain to tag “'+labelName(activeLabel)+'”',select:'Tap to select · drag empty area to box-select (max 10)',redraw:'Tap a grain, then draw its new outline; ✔ to apply'};
+    const H={polygon:'Tap points · ✔/Enter/double-tap to finish',rect:'Drag a box',ellipse:'Drag an ellipse',point:'Tap a speck',grain:'Tap a grain to tag “'+labelName(activeLabel)+'”',select:'Tap to select · drag empty area to box-select',redraw:'Tap a grain, then draw its new outline; ✔ to apply'};
     const h=document.getElementById('hint'); if(H[t]){h.style.display='';h.textContent=H[t];}else h.style.display='none'; draft=null; render();}
 
   function labelParticle(id,label){const p=pById(id);if(!p)return;p.label=label;p.color=colorOf[label];p.qc_overridden=false;render();flash('Saving…');post(URLS.label,{particle_pk:id,label}).then(()=>flash('Saved'));}
+  // Label many particles without firing every request at once: update the UI
+  // immediately, then POST in chunks of 25 so large box-selections stay smooth
+  // and never flood the server.
+  async function labelMany(ids,label){
+    ids.forEach(id=>{const p=pById(id);if(p){p.label=label;p.color=colorOf[label];p.qc_overridden=false;}});
+    render();flash('Saving '+ids.length+'…');
+    const CHUNK=25;let done=0,failed=0;
+    for(let i=0;i<ids.length;i+=CHUNK){
+      const batch=ids.slice(i,i+CHUNK);
+      const results=await Promise.allSettled(batch.map(id=>post(URLS.label,{particle_pk:id,label})));
+      done+=results.filter(r=>r.status==='fulfilled').length;
+      failed+=results.filter(r=>r.status==='rejected').length;
+      flash('Saving '+done+'/'+ids.length+'…');
+    }
+    flash(failed?('Saved '+done+', '+failed+' failed — retry those'):'Saved '+done);
+  }
   function delParticle(id){return post(URLS.del,{particle_pk:id}).then(()=>{particles=particles.filter(p=>p.id!==id);});}
   function delSelected(){if(!sel.size)return;flash('Saving…');const ids=[...sel];Promise.all(ids.map(delParticle)).then(()=>{sel.clear();selInfo();render();flash('Saved');});}
   function addShape(poly,then){if(poly.length<3)return;flash(magicWand?'Snapping…':'Saving…');post(URLS.add,{polygon:poly.map(p=>[Math.round(p[0]),Math.round(p[1])]),label:activeLabel,snap:magicWand}).then(res=>{if(res&&res.ok){particles.push({id:res.id,particle_id:res.particle_id,label:res.label||activeLabel,color:colorOf[res.label||activeLabel],polygon:res.polygon||poly,origin:'user',uncertain:false,qc_overridden:false,features:{}});render();flash(res.snapped?'Snapped ✓':'Saved');if(then)then(res);}});}
   function saveEdit(p){flash('Saving…');post(URLS.edit,{particle_pk:p.id,polygon:p.polygon.map(q=>[Math.round(q[0]),Math.round(q[1])])}).then(()=>flash('Saved'));}
 
   function toggleSel(id,additive){if(!additive){sel.clear();}
-    if(sel.has(id))sel.delete(id); else {if(sel.size>=MAXSEL){setStatus('You can select up to '+MAXSEL+' at once.');return;}sel.add(id);} selInfo();render();}
+    if(sel.has(id))sel.delete(id); else {sel.add(id);} selInfo();render();}
   function selInfo(){const info=document.getElementById('selInfo');
     if(sel.size===0){info.textContent='Nothing selected.';return;}
     if(sel.size>1){info.innerHTML='<strong>'+sel.size+'</strong> selected. Pick a class (or press 1–5) to tag them all, or 🗑 to delete.';return;}
@@ -238,7 +254,7 @@
     if(dragVert){const p=pById(dragVert.pid);if(p)saveEdit(p);dragVert=null;return;}
     if(box){const b=norm(box.a,box.b);box=null;
       if(Math.abs(b[2]-b[0])>4&&Math.abs(b[3]-b[1])>4){
-        particles.forEach(p=>{if(sel.size>=MAXSEL)return;const c=centroid(p.polygon);if(c[0]>=b[0]&&c[0]<=b[2]&&c[1]>=b[1]&&c[1]<=b[3])sel.add(p.id);});
+        particles.forEach(p=>{const c=centroid(p.polygon);if(c[0]>=b[0]&&c[0]<=b[2]&&c[1]>=b[1]&&c[1]<=b[3])sel.add(p.id);});
         selInfo();setStatus(sel.size+' selected — pick a class to tag them.');}
       render();return;}
     if(draft&&(draft.type==='rect'||draft.type==='ellipse')){const b=norm(draft.a,draft.b);
