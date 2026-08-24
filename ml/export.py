@@ -164,6 +164,8 @@ def build_coco(commodity=None):
             "capture_quality": {k: q.get(k) for k in
                 ("mean_luminance", "sharpness", "ring_cover", "balance", "torch", "glare")
                 if k in q},
+            # which segmentation engine produced the auto outlines
+            "segmentation_engine": q.get("engine"),
         })
         for p in labeled:
             flat = [c for pt in p.polygon for c in pt]

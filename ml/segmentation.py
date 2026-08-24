@@ -396,19 +396,32 @@ def segment_image(bgr, commodity, pre_cropped=False):
     polys = None
     remote = getattr(settings, "SAM2_REMOTE_URL", "")
 
+    remote_error = None
+
     if remote:
         # Cheapest GPU path: offload only segmentation to a scale-to-zero worker.
-        polys = _segment_remote(work, remote, min_area, max_area)
-        engine = "sam2-remote"
-    elif sam2_loader.available() and sam2_loader.get_mask_generator() is not None:
+        # NEVER let a remote outage block an assayer standing in a mandi: if the
+        # worker is unreachable, paused (e.g. spend limit), or errors out, log it
+        # and fall through to the local engines below. The engine actually used
+        # is recorded in the result so QC/export can identify affected samples.
+        try:
+            polys = _segment_remote(work, remote, min_area, max_area)
+            engine = "sam2-remote"
+        except Exception as exc:                      # noqa: BLE001 - degrade, never block
+            remote_error = f"{type(exc).__name__}: {exc}"[:300]
+            logger.warning("Remote segmentation failed (%s) — falling back locally.", remote_error)
+            polys = None
+
+    if polys is None and sam2_loader.available() and sam2_loader.get_mask_generator() is not None:
         if getattr(settings, "SAM2_TILES", False):
             polys = _segment_sam2_tiled(work, work_mask, min_area, max_area)
             engine = "sam2-tiled"
         else:
             binaries = _segment_sam2(work, work_mask, min_area, max_area)
-    else:
-        # SAM2 could not load (and we're not offloading remotely).
-        if settings.SAM2_ENABLED and settings.SAM2_REQUIRED:
+    elif polys is None and not binaries:
+        # SAM2 could not load locally. If the remote worker was configured but
+        # unavailable, we still prefer watershed over blocking the capture.
+        if settings.SAM2_ENABLED and settings.SAM2_REQUIRED and not remote:
             raise RuntimeError(
                 "SAM2 is the configured segmentation engine but is not available: "
                 f"{sam2_loader.unavailable_reason()} Install torch + the sam2 package "
@@ -468,4 +481,5 @@ def segment_image(bgr, commodity, pre_cropped=False):
         "dark_fraction": round(dark_fraction, 4),
         "merge_flagged_count": merge_flagged,
         "scale": scale,
+        "remote_error": remote_error,
     }

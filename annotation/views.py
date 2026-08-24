@@ -180,6 +180,7 @@ def capture_submit(request, pk):
             "plate": result["plate"],
             "crop_size": result["crop_size"],
             "engine": result["engine"],
+            "remote_error": result.get("remote_error"),
             "dark_fraction": result["dark_fraction"],
             "scale": result.get("scale", {}),
             "glare": scores.get("glare", False),
