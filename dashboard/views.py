@@ -269,10 +269,15 @@ def dataset_export(request):
 @login_required
 @role_required(is_ml_or_admin)
 def export_coco(request):
+    from annotation.models import SubmissionStatus as SS
     code = request.GET.get("commodity")
     commodity = Commodity.objects.filter(code=code).first() if code else None
+    # Admins may pull annotated data BEFORE review by adding ?include_pending=1.
+    # This does not change any submission's state — reviewers proceed normally.
+    include_pending = request.GET.get("include_pending") == "1" and is_admin(request.user)
+    statuses = [SS.QC_APPROVED, SS.PENDING_QC] if include_pending else [SS.QC_APPROVED]
     try:
-        data, n_images, n_ann = coco_export.build_export_zip(commodity)
+        data, n_images, n_ann = coco_export.build_export_zip(commodity, statuses=statuses)
     except Exception as e:
         return HttpResponse(f"Export failed: {e}", content_type="text/plain", status=500)
 
@@ -284,9 +289,10 @@ def export_coco(request):
 
     AuditLog.record(user=request.user, action=AuditAction.EXPORT,
                     entity_type="dataset", entity_id=code or "all",
-                    payload={"images": n_images, "annotations": n_ann})
+                    payload={"images": n_images, "annotations": n_ann,
+                             "include_pending": include_pending})
 
-    fname = f"grainvision_{code or 'all'}_coco.zip"
+    fname = f"grainvision_{code or 'all'}{'_incl_pending' if include_pending else ''}_coco.zip"
     resp = HttpResponse(data, content_type="application/zip")
     resp["Content-Disposition"] = f'attachment; filename="{fname}"'
     return resp

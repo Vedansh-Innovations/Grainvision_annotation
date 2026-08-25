@@ -79,11 +79,20 @@ def _image_size(sub):
     return 0, 0
 
 
-def build_coco(commodity=None):
-    """COCO dict over QC-approved submissions (labeled grains only)."""
+def build_coco(commodity=None, statuses=None):
+    """
+    COCO dict over submissions with labeled grains.
+
+    statuses: iterable of SubmissionStatus values to include. Defaults to
+    QC-approved only (the normal, review-gated dataset). Admins may pass a
+    wider set (e.g. include PENDING_QC) for an early, pre-review pull —
+    every image records its `qc_status` so downstream users can filter.
+    """
     from annotation.models import Submission
 
-    qs = Submission.objects.filter(status=SubmissionStatus.QC_APPROVED)
+    if statuses is None:
+        statuses = [SubmissionStatus.QC_APPROVED]
+    qs = Submission.objects.filter(status__in=list(statuses))
     if commodity:
         qs = qs.filter(commodity=commodity)
 
@@ -144,6 +153,9 @@ def build_coco(commodity=None):
             "commodity": sub.commodity.code,
             "mandi": sub.mandi.name if sub.mandi else "",
             "assayer": sub.assayer.get_full_name() or sub.assayer.username if sub.assayer else "",
+            # review state at export time (so pre-review pulls stay auditable)
+            "qc_status": sub.status,
+            "qc_reviewer": (sub.qc_reviewer.get_full_name() or sub.qc_reviewer.username) if sub.qc_reviewer else None,
             # measured per-class weights (grams) — the training target
             "weights": weights,
             # absolute physical scale from the detected blue plate rim
@@ -185,11 +197,11 @@ def build_coco(commodity=None):
     return coco, included
 
 
-def build_export_zip(commodity=None):
+def build_export_zip(commodity=None, statuses=None):
     """Return (bytes, n_images, n_annotations): a training ZIP with images + COCO."""
     from django.core.files.storage import default_storage
 
-    coco, _ = build_coco(commodity)
+    coco, _ = build_coco(commodity, statuses=statuses)
     # Rewrite file_name to a flat images/<basename> path and remember the source.
     sources = []
     for img in coco["images"]:
@@ -206,7 +218,7 @@ def build_export_zip(commodity=None):
                    "GrainVision COCO export\n"
                    "- annotations.json : COCO instance-segmentation (images, annotations, categories)\n"
                    "- images/          : plate crops referenced by annotations\n"
-                   "Only QC-approved samples and labeled grains are included.\n")
+                   "Each image records qc_status; filter on it if you only want approved data.\n")
         for src, arc in sources:
             try:
                 with default_storage.open(src, "rb") as f:

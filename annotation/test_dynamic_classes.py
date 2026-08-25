@@ -255,3 +255,49 @@ class WeightsAndScaleTests(TestCase):
         # admin cannot delete self
         self.client.post(reverse("dashboard:user_delete", kwargs={"pk": admin.id}))
         self.assertTrue(User.objects.filter(pk=admin.pk).exists())
+
+
+class PreReviewExportTests(TestCase):
+    """Admin can export annotated data before QC approval; status is recorded."""
+
+    def setUp(self):
+        self.mandi = Mandi.objects.create(name="M3", district="D", state="S")
+        self.commodity = Commodity.objects.create(code="MAIZE", name="Maize")
+        self.assayer = User.objects.create_user(username="a3", password="x"*12, role=Role.ASSAYER)
+        self.assayer.mandis.add(self.mandi)
+        self.admin = User.objects.create_user(username="ad3", password="x"*12, role=Role.ADMIN)
+
+    def _sample(self, status):
+        s = Submission.objects.create(
+            sample_number=Submission.objects.count()+1, assayer=self.assayer,
+            commodity=self.commodity, mandi=self.mandi, status=status)
+        Particle.objects.create(submission=s, particle_id=1, label="good",
+                                polygon=[[0,0],[10,0],[10,10],[0,10]])
+        return s
+
+    def test_default_export_excludes_pending(self):
+        from ml.export import build_coco
+        self._sample(SubmissionStatus.PENDING_QC)
+        coco, n = build_coco(self.commodity)
+        self.assertEqual(n, 0)   # nothing approved yet
+
+    def test_include_pending_exports_and_tags_status(self):
+        from ml.export import build_coco, SubmissionStatus as _SS
+        self._sample(SubmissionStatus.PENDING_QC)
+        self._sample(SubmissionStatus.QC_APPROVED)
+        coco, n = build_coco(
+            self.commodity,
+            statuses=[SubmissionStatus.QC_APPROVED, SubmissionStatus.PENDING_QC])
+        self.assertEqual(n, 2)
+        statuses = {img["qc_status"] for img in coco["images"]}
+        self.assertEqual(statuses, {"qc_approved", "pending_qc"})
+
+    def test_export_endpoint_include_pending_admin_only(self):
+        self._sample(SubmissionStatus.PENDING_QC)
+        url = reverse("dashboard:export_coco") + "?include_pending=1"
+        # assayer cannot widen the export (not ml/admin → no access to view at all)
+        self.client.force_login(self.admin)
+        res = self.client.get(url)
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res["Content-Type"], "application/zip")
+        self.assertIn("incl_pending", res["Content-Disposition"])
