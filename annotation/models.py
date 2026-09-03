@@ -44,6 +44,13 @@ class ParticleOrigin(models.TextChoices):
     USER = "user", "User-added"
 
 
+class SegmentationStatus(models.TextChoices):
+    NONE = "none", "Not started"
+    PROCESSING = "processing", "Processing"
+    DONE = "done", "Done"
+    FAILED = "failed", "Failed"
+
+
 class CaptureMode(models.TextChoices):
     AUTO = "auto_capture", "Auto-capture"
     MANUAL = "manual", "Manual (not pipeline-eligible)"
@@ -98,6 +105,13 @@ class Submission(models.Model):
     )
     exif_json = models.JSONField(default=dict, blank=True)
     capture_quality_scores = models.JSONField(default=dict, blank=True)
+    # Background segmentation state: the image is stored immediately on capture
+    # and grains are detected in a worker thread so the assayer is never blocked.
+    segmentation_status = models.CharField(
+        max_length=12, choices=SegmentationStatus.choices,
+        default=SegmentationStatus.NONE,
+    )
+    segmentation_error = models.CharField(max_length=300, blank=True, default="")
 
     # ── QC bookkeeping ────────────────────────────────────────────
     warnings = models.JSONField(default=list, blank=True)
@@ -130,7 +144,17 @@ class Submission(models.Model):
 
     @property
     def has_capture(self):
-        return bool(self.crop_image)
+        # True as soon as the ORIGINAL is stored (segmentation may still be
+        # running in the background to produce the crop + particles).
+        return bool(self.raw_image) or bool(self.crop_image)
+
+    @property
+    def segmentation_ready(self):
+        return self.segmentation_status == SegmentationStatus.DONE
+
+    @property
+    def segmentation_processing(self):
+        return self.segmentation_status == SegmentationStatus.PROCESSING
 
     @property
     def annotation_complete(self):

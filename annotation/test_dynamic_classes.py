@@ -6,6 +6,7 @@ Run:  python manage.py test annotation.test_dynamic_classes -v 2
 import json
 
 from django.test import TestCase
+from django.core.files.base import ContentFile
 from django.urls import reverse
 
 from accounts.models import User, Role
@@ -301,3 +302,70 @@ class PreReviewExportTests(TestCase):
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res["Content-Type"], "application/zip")
         self.assertIn("incl_pending", res["Content-Disposition"])
+
+
+
+class ManualCaptureToggleTests(TestCase):
+    def setUp(self):
+        from core.models import SiteConfig
+        SiteConfig.objects.all().delete()
+        self.admin = User.objects.create_user(username="ad4", password="x"*12, role=Role.ADMIN)
+
+    def test_default_off(self):
+        from core.models import SiteConfig
+        self.assertFalse(SiteConfig.get().allow_manual_capture)
+
+    def test_admin_toggle(self):
+        from core.models import SiteConfig
+        self.client.force_login(self.admin)
+        self.client.post(reverse("dashboard:toggle_manual_capture"))
+        self.assertTrue(SiteConfig.get().allow_manual_capture)
+        self.client.post(reverse("dashboard:toggle_manual_capture"))
+        self.assertFalse(SiteConfig.get().allow_manual_capture)
+
+    def test_singleton(self):
+        from core.models import SiteConfig
+        a = SiteConfig.get(); a.allow_manual_capture = True; a.save()
+        b = SiteConfig.get()
+        self.assertEqual(SiteConfig.objects.count(), 1)
+        self.assertTrue(b.allow_manual_capture)
+
+
+class BackgroundSegmentationTests(TestCase):
+    """Capture stores instantly; segmentation runs and sets status."""
+
+    def setUp(self):
+        self.mandi = Mandi.objects.create(name="M5", district="D", state="S")
+        self.commodity = Commodity.objects.create(code="WH2", name="Wheat2")
+        self.assayer = User.objects.create_user(username="a5", password="x"*12, role=Role.ASSAYER)
+        self.assayer.mandis.add(self.mandi)
+        self.sub = Submission.objects.create(
+            sample_number=1, assayer=self.assayer, commodity=self.commodity, mandi=self.mandi)
+
+    def test_status_field_defaults_none(self):
+        from annotation.models import SegmentationStatus
+        self.assertEqual(self.sub.segmentation_status, SegmentationStatus.NONE)
+
+    def test_seg_status_endpoint(self):
+        from annotation.models import SegmentationStatus
+        self.sub.raw_image.save("x.jpg", ContentFile(b"data"), save=False)
+        self.sub.segmentation_status = SegmentationStatus.PROCESSING
+        self.sub.save()
+        self.client.force_login(self.assayer)
+        res = self.client.get(reverse("annotation:segmentation_status", kwargs={"pk": self.sub.id}))
+        self.assertEqual(res.status_code, 200)
+        j = res.json()
+        self.assertEqual(j["status"], "processing")
+        self.assertFalse(j["ready"])
+
+    def test_ready_when_particles_exist(self):
+        from annotation.models import SegmentationStatus
+        self.sub.raw_image.save("x.jpg", ContentFile(b"data"), save=False)
+        self.sub.segmentation_status = SegmentationStatus.DONE
+        self.sub.save()
+        Particle.objects.create(submission=self.sub, particle_id=1, label="good",
+                                polygon=[[0,0],[5,0],[5,5]])
+        self.client.force_login(self.assayer)
+        j = self.client.get(reverse("annotation:segmentation_status", kwargs={"pk": self.sub.id})).json()
+        self.assertTrue(j["ready"])
+        self.assertEqual(j["particles"], 1)

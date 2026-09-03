@@ -31,6 +31,7 @@ from core.models import AuditLog, AuditAction, Commodity
 from ml import segmentation
 
 from .models import (
+    SegmentationStatus,
     Submission, Particle, ParticleLabel, LABEL_COLORS,
     SubmissionStatus, CaptureMode, ParticleOrigin,
 )
@@ -133,7 +134,79 @@ def capture(request, pk):
     if not _owned(request, sub) or not _editable(sub):
         messages.error(request, "That sample is not available for capture.")
         return redirect("annotation:workspace")
-    return render(request, "annotation/capture.html", {"submission": sub})
+    from core.models import SiteConfig
+    return render(request, "annotation/capture.html", {
+        "submission": sub,
+        "allow_manual_capture": SiteConfig.get().allow_manual_capture,
+    })
+
+
+def _run_segmentation(submission_id, raw_bytes, pre_cropped):
+    """Segment a captured frame and persist particles. Runs in a worker thread."""
+    from django.db import connection
+    try:
+        sub = Submission.objects.select_related("commodity").get(pk=submission_id)
+        pil = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
+        bgr = cv2.cvtColor(np.array(pil), cv2.COLOR_RGB2BGR)
+        result = segmentation.segment_image(bgr, sub.commodity, pre_cropped=pre_cropped)
+
+        crop_rgb = cv2.cvtColor(result["crop_bgr"], cv2.COLOR_BGR2RGB)
+        crop_buf = io.BytesIO()
+        Image.fromarray(crop_rgb).save(crop_buf, format="JPEG", quality=95)
+
+        with transaction.atomic():
+            sub.crop_image.save(f"{sub.short_id}_crop.jpg",
+                                ContentFile(crop_buf.getvalue()), save=False)
+            sub.capture_quality_scores = {
+                **(sub.capture_quality_scores or {}),
+                "plate": result["plate"],
+                "crop_size": result["crop_size"],
+                "engine": result["engine"],
+                "remote_error": result.get("remote_error"),
+                "dark_fraction": result["dark_fraction"],
+                "scale": result.get("scale", {}),
+            }
+            sub.warnings = segmentation_flags(
+                particle_count=len(result["particles"]),
+                merge_flagged_count=result["merge_flagged_count"],
+                dark_fraction=result["dark_fraction"],
+                expected_min=sub.commodity.expected_min_count,
+            )
+            sub.segmentation_status = SegmentationStatus.DONE
+            sub.segmentation_error = ""
+            sub.save()
+
+            sub.particles.all().delete()
+            for idx, p in enumerate(result["particles"], start=1):
+                Particle.objects.create(
+                    submission=sub, particle_id=idx,
+                    label=ParticleLabel.UNLABELED,
+                    polygon=p["polygon"], features=p["features"],
+                    origin=ParticleOrigin.AUTO, flagged_by_seg=p["flagged_by_seg"],
+                )
+    except Exception as exc:  # noqa: BLE001 - record failure, let the assayer retry
+        try:
+            Submission.objects.filter(pk=submission_id).update(
+                segmentation_status=SegmentationStatus.FAILED,
+                segmentation_error=f"{type(exc).__name__}: {exc}"[:300],
+            )
+        except Exception:
+            pass
+    finally:
+        connection.close()   # threads must not share the main DB connection
+
+
+def _start_segmentation(submission_id, raw_bytes, pre_cropped):
+    """Launch background segmentation (falls back to synchronous on failure)."""
+    import threading
+    try:
+        threading.Thread(
+            target=_run_segmentation,
+            args=(submission_id, raw_bytes, pre_cropped),
+            daemon=True,
+        ).start()
+    except Exception:
+        _run_segmentation(submission_id, raw_bytes, pre_cropped)
 
 
 @login_required
@@ -154,55 +227,30 @@ def capture_submit(request, pk):
     except json.JSONDecodeError:
         scores = {}
 
-    if scores.get("capture_mode") == "manual" or request.POST.get("manual") == "1":
-        return HttpResponseBadRequest("Manual capture is not permitted.")
+    from core.models import SiteConfig
+    is_manual = scores.get("capture_mode") == "manual" or request.POST.get("manual") == "1"
+    if is_manual and not SiteConfig.get().allow_manual_capture:
+        return HttpResponseBadRequest("Manual capture is not enabled.")
 
     raw = image_file.read()
-    pil = Image.open(io.BytesIO(raw)).convert("RGB")
-    bgr = cv2.cvtColor(np.array(pil), cv2.COLOR_RGB2BGR)
 
-    # The current capture page crops to the guide client-side and flags it;
-    # skip server plate re-detection for those uploads (see isolate_plate).
-    pre_cropped = bool(scores.get("exif", {}).get("cropped_to_guide"))
-    result = segmentation.segment_image(bgr, sub.commodity, pre_cropped=pre_cropped)
-
-    crop_rgb = cv2.cvtColor(result["crop_bgr"], cv2.COLOR_BGR2RGB)
-    crop_buf = io.BytesIO()
-    Image.fromarray(crop_rgb).save(crop_buf, format="JPEG", quality=95)
-
+    # Store the ORIGINAL immediately and mark segmentation as pending. The heavy
+    # work (plate isolation + Modal/SAM2 grain detection) runs in a background
+    # thread so the assayer is redirected to measurements without waiting.
     with transaction.atomic():
         sub.raw_image.save(f"{sub.short_id}.jpg", ContentFile(raw), save=False)
-        sub.crop_image.save(f"{sub.short_id}_crop.jpg", ContentFile(crop_buf.getvalue()), save=False)
-        sub.capture_mode = CaptureMode.AUTO
+        sub.capture_mode = CaptureMode.MANUAL if is_manual else CaptureMode.AUTO
         sub.exif_json = scores.get("exif", {"captured": True, "color_space": "sRGB"})
-        sub.capture_quality_scores = {
-            **scores,
-            "plate": result["plate"],
-            "crop_size": result["crop_size"],
-            "engine": result["engine"],
-            "remote_error": result.get("remote_error"),
-            "dark_fraction": result["dark_fraction"],
-            "scale": result.get("scale", {}),
-            "glare": scores.get("glare", False),
-        }
-        sub.warnings = segmentation_flags(
-            particle_count=len(result["particles"]),
-            merge_flagged_count=result["merge_flagged_count"],
-            dark_fraction=result["dark_fraction"],
-            expected_min=sub.commodity.expected_min_count,
-        )
+        sub.capture_quality_scores = {**scores}
+        sub.segmentation_status = SegmentationStatus.PROCESSING
+        sub.segmentation_error = ""
         sub.save()
+        sub.particles.all().delete()   # clear any previous auto particles (re-capture)
 
-        sub.particles.all().delete()
-        for idx, p in enumerate(result["particles"], start=1):
-            Particle.objects.create(
-                submission=sub, particle_id=idx,
-                label=ParticleLabel.UNLABELED,
-                polygon=p["polygon"], features=p["features"],
-                origin=ParticleOrigin.AUTO, flagged_by_seg=p["flagged_by_seg"],
-            )
+    pre_cropped = bool(scores.get("exif", {}).get("cropped_to_guide"))
+    _start_segmentation(sub.id, raw, pre_cropped)
 
-    # Photo saved → proceed to measurements (step 2).
+    # Photo saved → proceed to measurements (step 2) right away.
     return JsonResponse({"ok": True, "redirect": f"/annotate/{sub.id}/measurements/"})
 
 
@@ -299,6 +347,13 @@ def canvas(request, pk):
     if not sub.measurements_done:
         return redirect("annotation:measurements", pk=sub.id)
 
+    # Grains are detected in the background after capture. If they aren't ready
+    # yet (assayer chose "annotate now" and beat the worker), show a small
+    # auto-refreshing wait screen instead of an empty plate.
+    if sub.segmentation_status in (SegmentationStatus.PROCESSING, SegmentationStatus.NONE) \
+            and sub.particle_count == 0:
+        return render(request, "annotation/segmenting.html", {"submission": sub})
+
     labels = sub.commodity.annotation_classes()
     return render(request, "annotation/canvas.html", {
         "submission": sub,
@@ -307,6 +362,21 @@ def canvas(request, pk):
         "labels_json": json.dumps(labels),
         "crop_size": sub.capture_quality_scores.get("crop_size", [1000, 1000]),
         "rework_instructions": sub.rework_instructions if sub.needs_rework else "",
+    })
+
+
+@login_required
+@role_required(is_assayer)
+def segmentation_status(request, pk):
+    """Poll target for the wait screen: reports background segmentation state."""
+    sub = get_object_or_404(Submission, pk=pk)
+    if not _owned(request, sub):
+        return HttpResponseBadRequest("Not available.")
+    return JsonResponse({
+        "status": sub.segmentation_status,
+        "particles": sub.particle_count,
+        "error": sub.segmentation_error,
+        "ready": sub.segmentation_ready or sub.particle_count > 0,
     })
 
 

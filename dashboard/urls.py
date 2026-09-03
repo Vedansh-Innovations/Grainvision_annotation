@@ -19,6 +19,7 @@ urlpatterns = [
     path("reference/mandi/<int:pk>/commodities/", views.mandi_set_commodities, name="mandi_set_commodities"),
     path("reference/mandi/<int:pk>/toggle/", views.mandi_toggle, name="mandi_toggle"),
     path("reference/mandi/<int:pk>/delete/", views.mandi_delete, name="mandi_delete"),
+    path("reference/toggle-manual-capture/", views.toggle_manual_capture, name="toggle_manual_capture"),
     path("reference/commodity/create/", views.commodity_create, name="commodity_create"),
     path("reference/commodity/<int:pk>/toggle/", views.commodity_toggle, name="commodity_toggle"),
     path("reference/commodity/<int:pk>/delete/", views.commodity_delete, name="commodity_delete"),

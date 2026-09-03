@@ -5,6 +5,28 @@
 {% block content %}
 <div class="page-head">
   <div><h2 style="margin:0">Mandis &amp; commodities</h2><p class="muted small" style="margin:2px 0 0">Reference data used across capture, annotation and exports.</p></div>
+
+  <div class="card" style="margin:14px 0">
+    <div class="card-title">Capture settings</div>
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap">
+      <div>
+        <strong>Manual capture (shutter button)</strong>
+        <div class="muted small" style="max-width:560px">
+          When ON, assayers get a manual shutter on the capture screen in addition to
+          auto-capture — a single press captures the whole circle immediately, without
+          waiting for the quality checks. Currently:
+          <strong style="color:{% if allow_manual_capture %}#1E7A46{% else %}#C0392B{% endif %}">
+            {% if allow_manual_capture %}ENABLED{% else %}disabled{% endif %}</strong>.
+        </div>
+      </div>
+      <form method="post" action="{% url 'dashboard:toggle_manual_capture' %}">
+        {% csrf_token %}
+        <button class="btn {% if allow_manual_capture %}{% else %}btn-primary{% endif %}" type="submit">
+          {% if allow_manual_capture %}Turn OFF manual capture{% else %}Turn ON manual capture{% endif %}
+        </button>
+      </form>
+    </div>
+  </div>
 </div>
 
 <div class="grid grid-2" style="align-items:start">

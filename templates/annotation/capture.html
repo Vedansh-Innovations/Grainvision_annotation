@@ -31,7 +31,14 @@
       <div class="progress-bar" style="max-width:240px;margin:0 auto"><div class="fill" id="cdfill" style="background:var(--ok);width:0%"></div></div>
     </div>
     <div class="banner banner-amber mt small" style="display:none" id="uploadStatus">Uploading &amp; segmenting…</div>
-    <p class="muted small mt" style="text-align:center">Auto-capture only — no manual shutter (PRD §5.1).</p>
+    {% if allow_manual_capture %}
+    <div class="mt" style="text-align:center">
+      <button type="button" id="shutterBtn" class="btn btn-primary" style="min-width:220px;font-size:16px;padding:12px 20px">📸 Capture now</button>
+      <p class="muted small mt">Manual capture is ON. Press to capture the whole circle immediately, or just hold steady for auto-capture.</p>
+    </div>
+    {% else %}
+    <p class="muted small mt" style="text-align:center">Auto-capture only — no manual shutter.</p>
+    {% endif %}
   </div>
 
   <div class="card">
@@ -66,6 +73,7 @@
   document.querySelectorAll('#liveStatus [data-k]').forEach(d => live[d.dataset.k] = d.querySelector('span'));
 
   let stableSince = null, capturing = false, cdStart = null, lastLog = 0, wasArmed = false;
+  let lastMetrics = null;
   const HOLD_MS = 900;        // all checks must hold this long before the countdown arms
   const COUNTDOWN_MS = 1500;  // steady-hold countdown — a lucky frame can't sneak through
 
@@ -185,6 +193,7 @@
     if (capturing) { requestAnimationFrame(tick); return; }
     const f = analyseFrame();
     if (!f){ requestAnimationFrame(tick); return; }
+    lastMetrics = f;
 
     // Framing: margin ring must be plate-bright, mostly covered, evenly lit.
     const alignOK = f.ringMedian >= THRESH.ringMedianMin
@@ -266,7 +275,19 @@
 
   function blobOf(canvas){ return new Promise(r => canvas.toBlob(r, 'image/jpeg', 0.97)); }
 
-  async function capture(scores){
+  // Manual shutter (admin-enabled): capture the whole circle right now, using
+  // the latest analysed frame's metrics if available, without waiting for the
+  // auto-capture gates to pass.
+  const shutterBtn = document.getElementById('shutterBtn');
+  if (shutterBtn){
+    shutterBtn.addEventListener('click', () => {
+      if (capturing) return;
+      console.log('[manual-capture] shutter pressed');
+      capture(lastMetrics, true);
+    });
+  }
+
+  async function capture(scores, manual){
     capturing = true;
     document.getElementById('uploadStatus').style.display='block';
     // Crop to the FULL centre square of the frame. The blue plate rim sits
@@ -280,7 +301,7 @@
     full.width = side; full.height = side;
     full.getContext('2d').drawImage(video, sx, sy, side, side, 0, 0, side, side);
     await upload(await blobOf(full), {
-      capture_mode:'auto',
+      capture_mode: manual ? 'manual' : 'auto',
       mean_luminance: scores ? +scores.mean.toFixed(1) : null,
       glare: scores ? scores.glarePct >= THRESH.glarePctMax : false,
       ring_cover: scores ? +scores.ringCover.toFixed(2) : null,
@@ -291,7 +312,7 @@
       quad_spread: scores ? +scores.quadSpread.toFixed(1) : null,
       balance: scores ? +scores.balance.toFixed(1) : null,
       sharpness: scores ? +scores.sharp.toFixed(1) : null,
-      exif: { captured:true, color_space:'sRGB', width:side, height:side, cropped_to_guide:true, crop_fraction:1.0 }
+      exif: { captured:true, color_space:'sRGB', width:side, height:side, cropped_to_guide:true, crop_fraction:1.0, manual: !!manual }
     });
   }
 

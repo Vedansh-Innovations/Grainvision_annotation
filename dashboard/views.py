@@ -470,6 +470,25 @@ def commodity_delete(request, pk):
 @login_required
 @role_required(is_admin)
 @require_POST
+def toggle_manual_capture(request):
+    """Admin switch: allow assayers a manual shutter on the capture screen."""
+    from core.models import SiteConfig
+    cfg = SiteConfig.get()
+    cfg.allow_manual_capture = not cfg.allow_manual_capture
+    cfg.save(update_fields=["allow_manual_capture", "updated_at"])
+    AuditLog.record(user=request.user, action=AuditAction.USER_UPDATE,
+                    entity_type="siteconfig", entity_id=1,
+                    payload={"allow_manual_capture": cfg.allow_manual_capture})
+    messages.success(
+        request,
+        f"Manual capture {'ENABLED' if cfg.allow_manual_capture else 'disabled'} "
+        f"for assayers.")
+    return redirect("dashboard:reference_data")
+
+
+@login_required
+@role_required(is_admin)
+@require_POST
 def commodity_add_class(request, pk):
     """Add an extra annotation class (name only — color is auto-assigned)."""
     from core.models import RESERVED_CLASS_VALUES, class_value_from_name

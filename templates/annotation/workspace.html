@@ -31,7 +31,7 @@
               {% if s.needs_rework %}<span class="badge badge-rework">Rework requested</span>
               {% else %}<span class="badge badge-pending">{{ s.stage_label }}</span>{% endif %}
             </td>
-            <td class="todo-hide-m">{{ s.particle_count }}{% if s.unlabeled_count %} <span class="amber small">{{ s.unlabeled_count }} to label</span>{% endif %}</td>
+            <td class="todo-hide-m">{% if s.segmentation_processing %}<span class="amber small">⏳ Detecting grains…</span>{% else %}{{ s.particle_count }}{% if s.unlabeled_count %} <span class="amber small">{{ s.unlabeled_count }} to label</span>{% endif %}{% endif %}</td>
             <td class="muted small">{{ s.created_at|date:"d M" }}</td>
             <td><a class="btn btn-primary" href="{% url 'annotation:resume' pk=s.id %}">{% if s.needs_rework %}Re-annotate{% else %}Continue{% endif %}</a></td>
           </tr>

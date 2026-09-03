@@ -1,5 +1,5 @@
 from django.contrib import admin
-from .models import Mandi, Commodity, AuditLog
+from .models import SiteConfig, Mandi, Commodity, AuditLog
 
 
 @admin.register(Mandi)
@@ -26,3 +26,8 @@ class AuditLogAdmin(admin.ModelAdmin):
     list_filter = ("action", "entity_type")
     search_fields = ("entity_id",)
     readonly_fields = [f.name for f in AuditLog._meta.fields]
+
+
+@admin.register(SiteConfig)
+class SiteConfigAdmin(admin.ModelAdmin):
+    list_display = ("__str__", "allow_manual_capture", "updated_at")

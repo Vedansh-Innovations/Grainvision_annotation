@@ -1,0 +1,40 @@
+{% extends 'partials/base.html' %}
+{% block title %}Preparing grains · {{ submission.commodity.name }}{% endblock %}
+{% block content %}
+<div class="card" style="max-width:520px;margin:60px auto;text-align:center;padding:36px">
+  <div class="spinner" style="width:46px;height:46px;border:4px solid #E4EAE4;border-top-color:#1E7A46;border-radius:50%;margin:0 auto 20px;animation:spin 0.9s linear infinite"></div>
+  <h2 style="margin:0 0 8px">Detecting grains…</h2>
+  <p class="muted" id="segmsg" style="margin:0 0 6px">
+    The photo is saved. We're outlining every grain — this takes a few seconds.
+  </p>
+  <p class="muted small" style="margin:0">You can also come back later from <a href="{% url 'annotation:workspace' %}">My samples</a>; it'll be ready.</p>
+  <div id="segfail" style="display:none;margin-top:18px">
+    <p class="banner banner-error small">Detection failed. You can retake the photo.</p>
+    <a class="btn btn-primary" href="{% url 'annotation:capture' pk=submission.id %}">← Retake photo</a>
+  </div>
+</div>
+<style>@keyframes spin{to{transform:rotate(360deg)}}</style>
+<script>
+(function(){
+  const url = "{% url 'annotation:segmentation_status' pk=submission.id %}";
+  const canvas = "{% url 'annotation:canvas' pk=submission.id %}";
+  let tries = 0;
+  const poll = async () => {
+    tries++;
+    try {
+      const r = await fetch(url, {headers:{'X-Requested-With':'fetch'}});
+      const j = await r.json();
+      if (j.ready) { window.location = canvas; return; }
+      if (j.status === 'failed') {
+        document.getElementById('segfail').style.display = 'block';
+        document.getElementById('segmsg').textContent = j.error || 'Detection failed.';
+        return;
+      }
+    } catch (e) { /* keep polling */ }
+    // back off a little after the first ~10s, keep trying up to ~2 min
+    if (tries < 120) setTimeout(poll, tries < 15 ? 1000 : 2000);
+  };
+  poll();
+})();
+</script>
+{% endblock %}

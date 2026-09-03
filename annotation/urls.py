@@ -14,6 +14,7 @@ urlpatterns = [
     path("<uuid:pk>/measurements/", views.measurements, name="measurements"),
     # Step 3 — annotate
     path("<uuid:pk>/canvas/", views.canvas, name="canvas"),
+    path("<uuid:pk>/seg-status/", views.segmentation_status, name="segmentation_status"),
     path("<uuid:pk>/label/", views.label_particle, name="label_particle"),
     path("<uuid:pk>/particle/add/", views.add_particle, name="add_particle"),
     path("<uuid:pk>/particle/edit/", views.edit_particle, name="edit_particle"),

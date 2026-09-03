@@ -186,3 +186,32 @@ class AuditLog(models.Model):
             ip_address=ctx["ip_address"],
             user_agent=ctx["user_agent"],
         )
+
+
+class SiteConfig(models.Model):
+    """
+    Single-row platform configuration editable by admins at runtime (no
+    redeploy needed). Access via SiteConfig.get().
+    """
+    allow_manual_capture = models.BooleanField(
+        default=False,
+        help_text="When on, assayers get a manual shutter button on the capture "
+                  "screen in addition to auto-capture.",
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "Site configuration"
+        verbose_name_plural = "Site configuration"
+
+    def __str__(self):
+        return "Site configuration"
+
+    def save(self, *args, **kwargs):
+        self.pk = 1  # enforce singleton
+        super().save(*args, **kwargs)
+
+    @classmethod
+    def get(cls):
+        obj, _ = cls.objects.get_or_create(pk=1)
+        return obj
