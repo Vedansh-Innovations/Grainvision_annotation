@@ -79,14 +79,25 @@ def _image_size(sub):
     return 0, 0
 
 
-def build_coco(commodity=None, statuses=None):
+def build_coco(commodity=None, statuses=None, date_from=None, date_to=None,
+               include_unlabeled=False):
     """
-    COCO dict over submissions with labeled grains.
+    COCO dict over submissions.
 
-    statuses: iterable of SubmissionStatus values to include. Defaults to
-    QC-approved only (the normal, review-gated dataset). Admins may pass a
-    wider set (e.g. include PENDING_QC) for an early, pre-review pull —
-    every image records its `qc_status` so downstream users can filter.
+    statuses: iterable of SubmissionStatus values to include. None → QC-approved
+      only (the normal, review-gated dataset). Pass a wider set (e.g. every
+      status) to pull annotation-stage samples; every image records its
+      `qc_status` so downstream users can filter.
+    date_from / date_to: inclusive calendar-date bounds on created_at (the
+      capture date). Either may be None.
+    include_unlabeled: when True, keep EVERY submission in the window that has a
+      detected particle set — even if annotation is unfinished — and emit an
+      annotation for every particle: labeled grains carry their class, and
+      detected-but-unlabeled grains carry the reserved "unlabeled" category
+      (id 0). Images with no particles at all are still included (no
+      annotations). This is the "collect everything in the annotation stage"
+      path. When False, the classic behaviour: skip any submission with no
+      labeled grains.
     """
     from annotation.models import Submission
 
@@ -95,6 +106,10 @@ def build_coco(commodity=None, statuses=None):
     qs = Submission.objects.filter(status__in=list(statuses))
     if commodity:
         qs = qs.filter(commodity=commodity)
+    if date_from is not None:
+        qs = qs.filter(created_at__date__gte=date_from)
+    if date_to is not None:
+        qs = qs.filter(created_at__date__lte=date_to)
 
     subs = list(qs.select_related("commodity", "mandi", "assayer").prefetch_related("particles"))
     categories = _category_map(commodity, subs)
@@ -108,7 +123,10 @@ def build_coco(commodity=None, statuses=None):
         "licenses": [{"id": 1, "name": "Proprietary — Prayathi Techno Solutions"}],
         "images": [],
         "annotations": [],
-        "categories": [
+        "categories": (
+            [{"id": 0, "name": "unlabeled", "supercategory": "grain"}]
+            if include_unlabeled else []
+        ) + [
             {"id": cid, "name": label, "supercategory": "grain"}
             for value, (cid, label) in categories.items()
         ],
@@ -117,10 +135,19 @@ def build_coco(commodity=None, statuses=None):
     ann_id = 1
     included = 0
     for sub in subs:
-        labeled = [p for p in sub.particles.all()
-                   if p.effective_label in categories]
-        if not labeled:          # nothing usable to train on
-            continue
+        all_particles = list(sub.particles.all())
+        labeled = [p for p in all_particles if p.effective_label in categories]
+        if include_unlabeled:
+            # Collect everything in the annotation stage: keep the sample as long
+            # as it has an image, whether or not labelling is finished. Export
+            # every detected particle (labeled → its class, unlabeled → id 0).
+            if not (sub.crop_image or all_particles):
+                continue
+            export_particles = all_particles
+        else:
+            if not labeled:          # nothing usable to train on
+                continue
+            export_particles = labeled
         included += 1
         w, h = _image_size(sub)
         img_id = str(sub.id)
@@ -179,13 +206,21 @@ def build_coco(commodity=None, statuses=None):
             # which segmentation engine produced the auto outlines
             "segmentation_engine": q.get("engine"),
         })
-        for p in labeled:
+        for p in export_particles:
+            cat = categories.get(p.effective_label)
+            if cat is None:
+                if not include_unlabeled:
+                    continue
+                category_id = 0                     # detected but unlabeled
+            else:
+                category_id = cat[0]
             flat = [c for pt in p.polygon for c in pt]
             bbox, area = _bbox_and_area(p.polygon)
             coco["annotations"].append({
                 "id": ann_id,
                 "image_id": img_id,
-                "category_id": categories[p.effective_label][0],
+                "category_id": category_id,
+                "label": p.effective_label,
                 "segmentation": [flat],
                 "bbox": [round(v, 1) for v in bbox],
                 "area": round(area, 1),
@@ -197,11 +232,13 @@ def build_coco(commodity=None, statuses=None):
     return coco, included
 
 
-def build_export_zip(commodity=None, statuses=None):
+def build_export_zip(commodity=None, statuses=None, date_from=None, date_to=None,
+                     include_unlabeled=False):
     """Return (bytes, n_images, n_annotations): a training ZIP with images + COCO."""
     from django.core.files.storage import default_storage
 
-    coco, _ = build_coco(commodity, statuses=statuses)
+    coco, _ = build_coco(commodity, statuses=statuses, date_from=date_from,
+                         date_to=date_to, include_unlabeled=include_unlabeled)
     # Rewrite file_name to a flat images/<basename> path and remember the source.
     sources = []
     for img in coco["images"]:
@@ -218,7 +255,10 @@ def build_export_zip(commodity=None, statuses=None):
                    "GrainVision COCO export\n"
                    "- annotations.json : COCO instance-segmentation (images, annotations, categories)\n"
                    "- images/          : plate crops referenced by annotations\n"
-                   "Each image records qc_status; filter on it if you only want approved data.\n")
+                   "Each image records qc_status; filter on it if you only want approved data.\n"
+                   "Annotation-stage exports also include category id 0 \"unlabeled\" for\n"
+                   "detected-but-not-yet-labeled grains, and may contain samples whose\n"
+                   "labelling is unfinished. Use category_id > 0 for finished labels only.\n")
         for src, arc in sources:
             try:
                 with default_storage.open(src, "rb") as f:
