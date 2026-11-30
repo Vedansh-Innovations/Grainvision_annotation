@@ -11,6 +11,39 @@
      onclick="return confirm('Export ALL annotated samples including those still awaiting QC review?\n\nThis does not approve or change anything — reviewers continue as normal. Each image is tagged with its qc_status.')">Export all incl. pending (pre-review)</a>
 </div>
 
+<div class="card">
+  <div class="card-title">Annotation-stage export (by date range)</div>
+  <p class="muted small" style="margin:2px 0 10px">
+    Pull every sample captured in a time window — including ones still being
+    annotated — regardless of QC status. Detected grains are collected whether
+    or not labelling is finished: labeled grains carry their class, and
+    detected-but-unlabeled grains are kept under the <code>unlabeled</code>
+    category (id 0). Nothing is approved or changed; each image records its
+    <code>qc_status</code>. Admin only.
+  </p>
+  <form method="get" action="{% url 'dashboard:export_coco' %}" style="display:flex;gap:12px;flex-wrap:wrap;align-items:end">
+    <div>
+      <label class="field">Go back (days)</label>
+      <input name="days" type="number" min="1" value="30" style="width:120px">
+    </div>
+    <div>
+      <label class="field">Commodity (optional)</label>
+      <select name="commodity">
+        <option value="">All commodities</option>
+        {% for r in readiness %}<option value="{{ r.commodity.code }}">{{ r.commodity.name }}</option>{% endfor %}
+      </select>
+    </div>
+    <input type="hidden" name="all_statuses" value="1">
+    <input type="hidden" name="include_unlabeled" value="1">
+    <button class="btn btn-primary" type="submit">Download annotation-stage dataset →</button>
+  </form>
+  <p class="muted small" style="margin:10px 0 0">
+    Or specify an exact window instead of "days": append
+    <code>&amp;from=YYYY-MM-DD&amp;to=YYYY-MM-DD</code> to the link (leave the
+    days box empty). Dates are the capture date.
+  </p>
+</div>
+
 {% for r in readiness %}
   <div class="card">
     <div class="flex-between">
