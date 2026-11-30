@@ -269,30 +269,88 @@ def dataset_export(request):
 @login_required
 @role_required(is_ml_or_admin)
 def export_coco(request):
+    from datetime import timedelta
+    from django.utils import timezone
     from annotation.models import SubmissionStatus as SS
+
     code = request.GET.get("commodity")
     commodity = Commodity.objects.filter(code=code).first() if code else None
-    # Admins may pull annotated data BEFORE review by adding ?include_pending=1.
-    # This does not change any submission's state — reviewers proceed normally.
-    include_pending = request.GET.get("include_pending") == "1" and is_admin(request.user)
-    statuses = [SS.QC_APPROVED, SS.PENDING_QC] if include_pending else [SS.QC_APPROVED]
+    admin = is_admin(request.user)
+
+    # ── Status scope ──────────────────────────────────────────────
+    # include_pending: approved + pending (pre-review). all_statuses: everything
+    # including DRAFT (annotation-stage) samples. Both are admin-only.
+    include_pending = request.GET.get("include_pending") == "1" and admin
+    all_statuses = request.GET.get("all_statuses") == "1" and admin
+    if all_statuses:
+        statuses = [SS.DRAFT, SS.PENDING_QC, SS.QC_APPROVED,
+                    SS.QC_REJECTED, SS.REWORK_REQUESTED]
+    elif include_pending:
+        statuses = [SS.QC_APPROVED, SS.PENDING_QC]
+    else:
+        statuses = [SS.QC_APPROVED]
+
+    # ── Collect everything in the annotation stage ────────────────
+    # include_unlabeled keeps samples whose labelling is unfinished and exports
+    # every detected particle (unlabeled ones under category id 0). Admin-only.
+    include_unlabeled = request.GET.get("include_unlabeled") == "1" and admin
+
+    # ── Date window (admin "set the duration back") ───────────────
+    # ?days=30 → last 30 calendar days by capture date. Or explicit ?from / ?to
+    # as YYYY-MM-DD. Invalid values are ignored (no window).
+    date_from = date_to = None
+    days = request.GET.get("days")
+    if days:
+        try:
+            n = max(1, int(days))
+            date_from = (timezone.localdate() - timedelta(days=n - 1))
+            date_to = timezone.localdate()
+        except (TypeError, ValueError):
+            pass
+    else:
+        def _parse(key):
+            v = request.GET.get(key)
+            if not v:
+                return None
+            try:
+                return timezone.datetime.strptime(v, "%Y-%m-%d").date()
+            except (TypeError, ValueError):
+                return None
+        date_from, date_to = _parse("from"), _parse("to")
+
     try:
-        data, n_images, n_ann = coco_export.build_export_zip(commodity, statuses=statuses)
+        data, n_images, n_ann = coco_export.build_export_zip(
+            commodity, statuses=statuses, date_from=date_from, date_to=date_to,
+            include_unlabeled=include_unlabeled)
     except Exception as e:
         return HttpResponse(f"Export failed: {e}", content_type="text/plain", status=500)
 
     if n_images == 0:
+        window = ""
+        if date_from or date_to:
+            window = f" between {date_from or '…'} and {date_to or '…'}"
         return HttpResponse(
-            "Nothing to export yet — there are no QC-approved samples with labeled "
-            "grains" + (f" for {code}." if code else "."),
+            "Nothing to export — no matching samples"
+            + (f" for {code}" if code else "") + window + ".",
             content_type="text/plain", status=200)
 
     AuditLog.record(user=request.user, action=AuditAction.EXPORT,
                     entity_type="dataset", entity_id=code or "all",
                     payload={"images": n_images, "annotations": n_ann,
-                             "include_pending": include_pending})
+                             "include_pending": include_pending,
+                             "all_statuses": all_statuses,
+                             "include_unlabeled": include_unlabeled,
+                             "date_from": str(date_from) if date_from else None,
+                             "date_to": str(date_to) if date_to else None})
 
-    fname = f"grainvision_{code or 'all'}{'_incl_pending' if include_pending else ''}_coco.zip"
+    tag = ""
+    if all_statuses or include_unlabeled:
+        tag += "_annotstage"
+    elif include_pending:
+        tag += "_incl_pending"
+    if date_from or date_to:
+        tag += f"_{date_from or 'start'}_to_{date_to or 'now'}"
+    fname = f"grainvision_{code or 'all'}{tag}_coco.zip"
     resp = HttpResponse(data, content_type="application/zip")
     resp["Content-Disposition"] = f'attachment; filename="{fname}"'
     return resp
@@ -464,25 +522,6 @@ def commodity_delete(request, pk):
                     entity_type="commodity", entity_id=c.id, payload={"deleted": name})
     c.delete()
     messages.success(request, f"Commodity “{name}” deleted.")
-    return redirect("dashboard:reference_data")
-
-
-@login_required
-@role_required(is_admin)
-@require_POST
-def toggle_manual_capture(request):
-    """Admin switch: allow assayers a manual shutter on the capture screen."""
-    from core.models import SiteConfig
-    cfg = SiteConfig.get()
-    cfg.allow_manual_capture = not cfg.allow_manual_capture
-    cfg.save(update_fields=["allow_manual_capture", "updated_at"])
-    AuditLog.record(user=request.user, action=AuditAction.USER_UPDATE,
-                    entity_type="siteconfig", entity_id=1,
-                    payload={"allow_manual_capture": cfg.allow_manual_capture})
-    messages.success(
-        request,
-        f"Manual capture {'ENABLED' if cfg.allow_manual_capture else 'disabled'} "
-        f"for assayers.")
     return redirect("dashboard:reference_data")
 
 
