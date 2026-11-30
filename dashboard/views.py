@@ -277,9 +277,8 @@ def export_coco(request):
     commodity = Commodity.objects.filter(code=code).first() if code else None
     admin = is_admin(request.user)
 
-    # ── Status scope ──────────────────────────────────────────────
-    # include_pending: approved + pending (pre-review). all_statuses: everything
-    # including DRAFT (annotation-stage) samples. Both are admin-only.
+    # Status scope. include_pending: approved + pending. all_statuses: everything
+    # including DRAFT (annotation-stage). Both admin-only.
     include_pending = request.GET.get("include_pending") == "1" and admin
     all_statuses = request.GET.get("all_statuses") == "1" and admin
     if all_statuses:
@@ -290,20 +289,17 @@ def export_coco(request):
     else:
         statuses = [SS.QC_APPROVED]
 
-    # ── Collect everything in the annotation stage ────────────────
-    # include_unlabeled keeps samples whose labelling is unfinished and exports
-    # every detected particle (unlabeled ones under category id 0). Admin-only.
+    # Keep unfinished annotation + every detected particle (unlabeled → id 0).
     include_unlabeled = request.GET.get("include_unlabeled") == "1" and admin
 
-    # ── Date window (admin "set the duration back") ───────────────
-    # ?days=30 → last 30 calendar days by capture date. Or explicit ?from / ?to
-    # as YYYY-MM-DD. Invalid values are ignored (no window).
+    # Date window: ?days=N (last N calendar days by capture date), or explicit
+    # ?from / ?to as YYYY-MM-DD. Invalid values ignored.
     date_from = date_to = None
     days = request.GET.get("days")
     if days:
         try:
             n = max(1, int(days))
-            date_from = (timezone.localdate() - timedelta(days=n - 1))
+            date_from = timezone.localdate() - timedelta(days=n - 1)
             date_to = timezone.localdate()
         except (TypeError, ValueError):
             pass
@@ -522,6 +518,25 @@ def commodity_delete(request, pk):
                     entity_type="commodity", entity_id=c.id, payload={"deleted": name})
     c.delete()
     messages.success(request, f"Commodity “{name}” deleted.")
+    return redirect("dashboard:reference_data")
+
+
+@login_required
+@role_required(is_admin)
+@require_POST
+def toggle_manual_capture(request):
+    """Admin switch: allow assayers a manual shutter on the capture screen."""
+    from core.models import SiteConfig
+    cfg = SiteConfig.get()
+    cfg.allow_manual_capture = not cfg.allow_manual_capture
+    cfg.save(update_fields=["allow_manual_capture", "updated_at"])
+    AuditLog.record(user=request.user, action=AuditAction.USER_UPDATE,
+                    entity_type="siteconfig", entity_id=1,
+                    payload={"allow_manual_capture": cfg.allow_manual_capture})
+    messages.success(
+        request,
+        f"Manual capture {'ENABLED' if cfg.allow_manual_capture else 'disabled'} "
+        f"for assayers.")
     return redirect("dashboard:reference_data")
 
 
