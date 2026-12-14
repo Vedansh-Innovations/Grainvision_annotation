@@ -1,5 +1,6 @@
 from django.urls import path
 from . import views
+from . import bulk_import as bulk
 
 app_name = "dashboard"
 
@@ -27,5 +28,9 @@ urlpatterns = [
     path("reference/commodity/<int:pk>/classes/remove/", views.commodity_remove_class, name="commodity_remove_class"),
     path("dataset/", views.dataset_export, name="dataset_export"),
     path("dataset/export/", views.export_coco, name="export_coco"),
+    path("bulk-import/", bulk.bulk_import, name="bulk_import"),
+    path("bulk-import/<str:batch_id>/", bulk.bulk_batch, name="bulk_batch"),
+    path("bulk-import/<str:batch_id>/status/", bulk.bulk_batch_status, name="bulk_batch_status"),
+    path("bulk-import/<str:batch_id>/save/", bulk.bulk_batch_save, name="bulk_batch_save"),
     path("audit/", views.audit_log, name="audit_log"),
 ]
