@@ -1,0 +1,88 @@
+{% extends 'partials/base.html' %}
+{% block title %}Bulk import — review{% endblock %}
+{% block sidebar %}{% include 'partials/sidebar.html' with active='bulk' %}{% endblock %}
+
+{% block content %}
+<div class="page-head">
+  <div><h2 style="margin:0">Bulk import — {{ commodity.name }}</h2>
+    <p class="muted small" style="margin:2px 0 0">Type the class, count and weight for each plate, then save. Blank class = skip that plate.</p>
+  </div>
+  <a class="btn" href="{% url 'dashboard:bulk_import' %}">+ New import</a>
+</div>
+
+<div class="banner banner-info small" id="progress">Detecting grains… <span id="pdone">0</span>/{{ rows|length }} ready.</div>
+
+<form method="post" action="{% url 'dashboard:bulk_batch_save' batch_id=batch_id %}">
+  {% csrf_token %}
+  <div class="flex gap mt" style="align-items:center;margin-bottom:10px">
+    <label class="field" style="margin:0">Apply class to all:</label>
+    <select id="applyAll" style="min-width:180px">
+      <option value="">—</option>
+      {% for c in classes %}<option value="{{ c.value }}">{{ c.label }}</option>{% endfor %}
+    </select>
+    <button type="button" class="btn small" onclick="applyAllClass()">Apply</button>
+  </div>
+
+  <table class="data" style="width:100%">
+    <thead><tr>
+      <th>Image</th><th>Detected</th><th>Class</th><th>Count</th><th>Weight (g)</th><th>Status</th>
+    </tr></thead>
+    <tbody>
+      {% for r in rows %}
+      <tr data-id="{{ r.sub.id }}">
+        <td style="max-width:160px">
+          {% if r.sub.crop_image %}<img src="{{ r.sub.crop_image.url }}" alt="" style="width:120px;height:120px;object-fit:cover;border-radius:8px">
+          {% else %}<div class="muted small">processing…</div>{% endif %}
+          <div class="muted small">{{ r.scores.original_filename }}</div>
+        </td>
+        <td class="detected">{% if r.ready %}{{ r.detected }}{% elif r.failed %}<span class="small" style="color:#C0392B">failed</span>{% else %}…{% endif %}</td>
+        <td>
+          <select name="class_{{ r.sub.id }}" class="cls">
+            <option value="">— skip —</option>
+            {% for c in classes %}<option value="{{ c.value }}" {% if r.scores.provided_class == c.value %}selected{% endif %}>{{ c.label }}</option>{% endfor %}
+          </select>
+        </td>
+        <td><input name="count_{{ r.sub.id }}" inputmode="numeric" style="width:80px" value="{{ r.scores.provided_count|default_if_none:'' }}" placeholder="{{ r.detected }}"></td>
+        <td><input name="weight_{{ r.sub.id }}" inputmode="decimal" style="width:90px" value="{{ r.scores.provided_weight_g|default_if_none:'' }}"></td>
+        <td class="st">{% if r.saved %}<span class="badge badge-approved">export-ready</span>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+
+  <div class="mt"><button class="btn btn-primary" type="submit">Save as export-ready →</button>
+    <a class="btn" href="{% url 'dashboard:dataset_export' %}">Go to dataset export</a></div>
+</form>
+
+<script>
+function applyAllClass(){
+  const v=document.getElementById('applyAll').value;
+  if(!v) return;
+  document.querySelectorAll('select.cls').forEach(s=>{ s.value=v; });
+}
+(function poll(){
+  const url="{% url 'dashboard:bulk_batch_status' batch_id=batch_id %}";
+  let tries=0;
+  const tick=async()=>{
+    tries++;
+    try{
+      const r=await fetch(url); const j=await r.json();
+      let done=0;
+      j.items.forEach(it=>{
+        const row=document.querySelector('tr[data-id="'+it.id+'"]');
+        if(!row) return;
+        const cell=row.querySelector('.detected');
+        if(it.status==='done'){ cell.textContent=it.detected; done++; }
+        else if(it.status==='failed'){ cell.innerHTML='<span class="small" style="color:#C0392B">failed</span>'; done++; }
+      });
+      document.getElementById('pdone').textContent=done;
+      if(j.all_done){ document.getElementById('progress').textContent='All '+j.items.length+' plates detected. Fill in class/count/weight and save.';
+        // reload once so thumbnails + detected counts render fully
+        if(!window.__reloaded){ window.__reloaded=true; setTimeout(()=>location.reload(),600);} return; }
+    }catch(e){}
+    if(tries<150) setTimeout(tick, tries<20?1500:3000);
+  };
+  tick();
+})();
+</script>
+{% endblock %}

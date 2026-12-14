@@ -1,0 +1,36 @@
+{% extends 'partials/base.html' %}
+{% block title %}Bulk import{% endblock %}
+{% block sidebar %}{% include 'partials/sidebar.html' with active='bulk' %}{% endblock %}
+
+{% block content %}
+<div class="page-head">
+  <div><h2 style="margin:0">Bulk image import</h2>
+    <p class="muted small" style="margin:2px 0 0">Upload a .zip of plate photos; grains are auto-detected. Then type the class, count and weight per plate. Imported plates are export-ready (no QC).</p>
+  </div>
+</div>
+
+<div class="card" style="max-width:620px">
+  <form method="post" enctype="multipart/form-data">
+    {% csrf_token %}
+    <label class="field">Commodity</label>
+    <select name="commodity" required style="width:100%;margin-bottom:14px">
+      <option value="">Choose…</option>
+      {% for c in commodities %}<option value="{{ c.code }}">{{ c.name }}</option>{% endfor %}
+    </select>
+
+    <label class="field">Images (.zip)</label>
+    <input type="file" name="zipfile" accept=".zip" required style="width:100%;margin-bottom:6px">
+    <p class="muted small" style="margin:0 0 16px">
+      JPG / PNG / WEBP / BMP / TIFF inside the zip. Each image is one plate.
+      Large zips: the page returns immediately and detection runs in the background.
+    </p>
+    <button class="btn btn-primary" type="submit">Upload &amp; detect grains →</button>
+  </form>
+</div>
+
+<div class="banner banner-info small" style="max-width:620px">
+  One class per plate: every grain the system detects on a plate is labeled with
+  the single class you type for that plate. The count and weight you provide are
+  stored as ground truth and exported in <code>coco.json</code>.
+</div>
+{% endblock %}
