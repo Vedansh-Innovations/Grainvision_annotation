@@ -198,6 +198,11 @@ def build_coco(commodity=None, statuses=None, date_from=None, date_to=None,
             "class_pixel_areas": class_area_px,
             "class_density": density,
             # capture-device metadata for recalibration
+            # Admin-provided ground truth for bulk-imported plates (if any).
+            "source": q.get("source"),
+            "provided_class": q.get("provided_class"),
+            "provided_counts": q.get("provided_counts"),
+            "provided_weight_g": q.get("provided_weight_g"),
             "camera": q.get("camera") or {},
             "tilt": q.get("tilt"),
             "capture_quality": {k: q.get(k) for k in

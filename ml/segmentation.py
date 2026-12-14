@@ -329,10 +329,12 @@ def _mask_to_polygon_and_features(seg, crop_bgr):
         if hull_idx is not None and len(hull_idx) > 3:
             defects = cv2.convexityDefects(cnt, hull_idx)
             if defects is not None:
-                deep = [d for d in defects[:, 0, 3] if d / 256.0 > 6.0]
+                # Reshape defensively: OpenCV may return (N,1,4) or (N,4).
+                d = np.asarray(defects).reshape(-1, 4)
+                deep = [v for v in d[:, 3] if v / 256.0 > 6.0]
                 if len(deep) >= 2 or solidity < 0.88:
                     flagged = True
-    except cv2.error:
+    except (cv2.error, IndexError, ValueError):
         flagged = solidity < 0.88
 
     # Mean colour in RGB and Lab.
