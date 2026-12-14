@@ -10,6 +10,7 @@
     <a href="{% url 'qc:queue' %}" class="{% if active == 'queue' %}active{% endif %}">QC queue
       {% if pending_count %}<span class="pill">{{ pending_count }}</span>{% endif %}</a>
     <a href="{% url 'dashboard:dataset_export' %}" class="{% if active == 'export' %}active{% endif %}">Dataset export</a>
+    <a href="{% url 'dashboard:bulk_import' %}" class="{% if active == 'bulk' %}active{% endif %}">Bulk import</a>
     <div class="group">System</div>
     <a href="{% url 'dashboard:audit_log' %}" class="{% if active == 'audit' %}active{% endif %}">Audit log</a>
 
