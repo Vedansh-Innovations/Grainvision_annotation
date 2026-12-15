@@ -1,0 +1,56 @@
+{% extends 'partials/base.html' %}
+{% block title %}Assayer image report{% endblock %}
+{% block sidebar %}{% include 'partials/sidebar.html' with active='assayer_report' %}{% endblock %}
+
+{% block content %}
+<div class="page-head">
+  <div><h2 style="margin:0">Images per assayer, by commodity</h2>
+    <p class="muted small" style="margin:2px 0 0">Each image is one plate. Totals across all statuses (drafts, submitted, approved).</p>
+  </div>
+</div>
+
+<form method="get" class="flex gap" style="align-items:end;margin-bottom:14px">
+  <div>
+    <label class="field" style="margin:0">Period</label>
+    <select name="days" onchange="this.form.submit()">
+      <option value="" {% if not days %}selected{% endif %}>All time</option>
+      <option value="7" {% if days == '7' %}selected{% endif %}>Last 7 days</option>
+      <option value="30" {% if days == '30' %}selected{% endif %}>Last 30 days</option>
+      <option value="90" {% if days == '90' %}selected{% endif %}>Last 90 days</option>
+    </select>
+  </div>
+  <a class="btn" href="?format=csv{% if days %}&days={{ days }}{% endif %}">Download CSV</a>
+</form>
+
+{% if rows %}
+<div class="card" style="overflow-x:auto">
+  <table class="data" style="width:100%;border-collapse:collapse">
+    <thead>
+      <tr>
+        <th style="text-align:left">Assayer</th>
+        {% for c in commodity_cols %}<th style="text-align:right">{{ c.name }}</th>{% endfor %}
+        <th style="text-align:right">Total</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for r in rows %}
+      <tr>
+        <td style="text-align:left">{{ r.name }}</td>
+        {% for v in r.cells %}<td style="text-align:right">{% if v %}{{ v }}{% else %}<span class="muted">·</span>{% endif %}</td>{% endfor %}
+        <td style="text-align:right"><strong>{{ r.total }}</strong></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+    <tfoot>
+      <tr style="border-top:2px solid var(--border, #DCE5DD)">
+        <td style="text-align:left"><strong>TOTAL</strong></td>
+        {% for v in col_totals %}<td style="text-align:right"><strong>{{ v }}</strong></td>{% endfor %}
+        <td style="text-align:right"><strong>{{ grand_total }}</strong></td>
+      </tr>
+    </tfoot>
+  </table>
+</div>
+{% else %}
+<div class="banner banner-info">No images captured in this period yet.</div>
+{% endif %}
+{% endblock %}
